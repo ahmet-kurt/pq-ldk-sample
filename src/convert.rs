@@ -27,6 +27,19 @@ impl TryInto<RawTx> for JsonResponse {
 	}
 }
 
+/// The serialized form of a wallet transaction, as returned by `gettransaction`.
+pub struct WalletTx(pub String);
+
+impl TryInto<WalletTx> for JsonResponse {
+	type Error = String;
+	fn try_into(self) -> Result<WalletTx, Self::Error> {
+		match self.0["hex"].as_str() {
+			Some(hex) => Ok(WalletTx(hex.to_string())),
+			None => Err("gettransaction returned no hex".to_string()),
+		}
+	}
+}
+
 pub struct SignedTx {
 	pub complete: bool,
 	pub hex: String,
@@ -103,6 +116,7 @@ pub struct BlockchainInfo {
 	pub latest_height: usize,
 	pub latest_blockhash: BlockHash,
 	pub chain: String,
+	pub pruned: bool,
 }
 
 impl TryInto<BlockchainInfo> for JsonResponse {
@@ -113,6 +127,7 @@ impl TryInto<BlockchainInfo> for JsonResponse {
 			latest_blockhash: BlockHash::from_str(self.0["bestblockhash"].as_str().unwrap())
 				.unwrap(),
 			chain: self.0["chain"].as_str().unwrap().to_string(),
+			pruned: self.0["pruned"].as_bool().unwrap_or(false),
 		})
 	}
 }

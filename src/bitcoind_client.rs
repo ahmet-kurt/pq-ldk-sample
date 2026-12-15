@@ -1,6 +1,6 @@
 use crate::convert::{
 	BlockchainInfo, FeeResponse, FundedTx, ListUnspentResponse, MempoolMinFeeResponse, NewAddress,
-	RawTx, SignedTx,
+	RawTx, SignedTx, WalletTx,
 };
 use crate::disk::FilesystemLogger;
 use crate::hex_utils;
@@ -417,10 +417,12 @@ impl WalletSource for BitcoindClient {
 		&'a self, outpoint: OutPoint,
 	) -> impl Future<Output = Result<Transaction, ()>> + Send + 'a {
 		async move {
+			// Read the wallet rather than calling `getrawtransaction`, which needs a transaction
+			// index that a pruned bitcoind cannot keep.
 			let txid_json = serde_json::json!(outpoint.txid.to_string());
 			let tx_hex = self
 				.bitcoind_rpc_client
-				.call_method::<RawTx>("getrawtransaction", &[txid_json])
+				.call_method::<WalletTx>("gettransaction", &[txid_json])
 				.await
 				.map_err(|_| ())?;
 			let tx_bytes = hex_utils::to_vec(&tx_hex.0).ok_or(())?;

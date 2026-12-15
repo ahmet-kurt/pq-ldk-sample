@@ -24,7 +24,7 @@ use lightning::events::bump_transaction::BumpTransactionEventHandler;
 use lightning::events::{Event, PaymentFailureReason, PaymentPurpose};
 use lightning::ln::channelmanager::{self, RecentPaymentDetails};
 use lightning::ln::channelmanager::{
-	ChainParameters, ChannelManagerReadArgs, PaymentId, SimpleArcChannelManager,
+	ChainParameters, ChannelManagerReadArgs, ClaimFundsOptions, PaymentId, SimpleArcChannelManager,
 };
 use lightning::ln::msgs::DecodeError;
 use lightning::ln::msgs::OnionMessage;
@@ -40,7 +40,7 @@ use lightning::routing::gossip;
 use lightning::routing::gossip::{NodeId, P2PGossipSync};
 use lightning::routing::router::DefaultRouter;
 use lightning::routing::scoring::ProbabilisticScoringFeeParameters;
-use lightning::sign::{EntropySource, InMemorySigner, KeysManager, NodeSigner};
+use lightning::sign::{EntropySource, NodeSigner};
 use lightning::types::payment::{PaymentHash, PaymentPreimage, PaymentSecret};
 use lightning::util::config::UserConfig;
 use lightning::util::hash_tables::hash_map::Entry;
@@ -138,6 +138,9 @@ pub(crate) struct OutboundPaymentInfoStorage {
 impl_ser_tlv_based!(OutboundPaymentInfoStorage, {
 	(0, payments, required),
 });
+
+pub(crate) type KeysManager = lightning::sign::KeysManager<Arc<FilesystemLogger>>;
+type InMemorySigner = lightning::sign::InMemorySigner<Arc<FilesystemLogger>>;
 
 type ChainMonitor = chainmonitor::ChainMonitor<
 	InMemorySigner,
@@ -306,7 +309,7 @@ fn handle_ldk_events<'a>(
 					},
 					PaymentPurpose::SpontaneousPayment(preimage) => Some(preimage),
 				};
-				channel_manager.claim_funds(payment_preimage.unwrap());
+				channel_manager.claim_funds(payment_preimage.unwrap(), ClaimFundsOptions::default());
 			},
 			Event::PaymentClaimed { payment_hash, purpose, amount_msat, .. } => {
 				println!(
@@ -389,6 +392,7 @@ fn handle_ldk_events<'a>(
 			Event::OpenChannelRequest {
 				ref temporary_channel_id,
 				ref counterparty_node_id,
+				inbound_channel_request_counter,
 				..
 			} => {
 				let mut random_bytes = [0u8; 16];
@@ -397,6 +401,7 @@ fn handle_ldk_events<'a>(
 				let res = channel_manager.accept_inbound_channel(
 					temporary_channel_id,
 					counterparty_node_id,
+					inbound_channel_request_counter,
 					user_channel_id,
 					None,
 				);
@@ -762,6 +767,9 @@ async fn start_ldk() {
 		);
 		return;
 	}
+	if args.network == Network::Bitcoin {
+		println!("WARNING: this research node runs on mainnet. Only fund it with amounts you can afford to lose.");
+	}
 
 	// Step 2: Initialize the FeeEstimator
 
@@ -802,7 +810,13 @@ async fn start_ldk() {
 	};
 	let cur = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap();
 	let keys_manager =
-		Arc::new(KeysManager::new(&keys_seed, cur.as_secs(), cur.subsec_nanos(), true));
+		Arc::new(KeysManager::new(
+			&keys_seed,
+			cur.as_secs(),
+			cur.subsec_nanos(),
+			true,
+			Arc::clone(&logger),
+		));
 
 	let bump_tx_event_handler = Arc::new(BumpTransactionEventHandler::new(
 		Arc::clone(&broadcaster),
@@ -1017,13 +1031,21 @@ async fn start_ldk() {
 
 	// Step 15: Optional: Initialize the P2PGossipSync, verifying announced channels against the
 	// chain via the bitcoind RPC client.
-	let utxo_lookup: Arc<GossipVerifier> = Arc::new(GossipVerifier::new(
-		Arc::clone(&bitcoind_client.bitcoind_rpc_client),
-		TokioSpawner,
-	));
+	// A pruned bitcoind no longer has the blocks most channels were funded in, so it cannot verify
+	// their announcements. Accept them unverified rather than drop most of the graph.
+	let utxo_lookup: Option<Arc<GossipVerifier>> =
+		if bitcoind_client.get_blockchain_info().await.pruned {
+			println!("bitcoind is pruned, so channel announcements are accepted unverified.");
+			None
+		} else {
+			Some(Arc::new(GossipVerifier::new(
+				Arc::clone(&bitcoind_client.bitcoind_rpc_client),
+				TokioSpawner,
+			)))
+		};
 	let gossip_sync = Arc::new(P2PGossipSync::new(
 		Arc::clone(&network_graph),
-		Some(utxo_lookup),
+		utxo_lookup,
 		Arc::clone(&logger),
 	));
 	let gossip_stats = Arc::new(GossipStats::new(

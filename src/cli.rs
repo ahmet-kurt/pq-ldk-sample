@@ -23,7 +23,8 @@ use lightning::routing::gossip::NodeId;
 use lightning::routing::router::{PaymentParameters, RouteParameters, RouteParametersConfig};
 #[cfg(feature = "post-quantum")]
 use lightning::sign::NodeSigner;
-use lightning::sign::{EntropySource, KeysManager};
+use crate::KeysManager;
+use lightning::sign::EntropySource;
 use lightning::types::payment::PaymentPreimage;
 use lightning::util::config::{ChannelHandshakeConfig, ChannelHandshakeLimits, UserConfig};
 use lightning::util::persist::KVStore;

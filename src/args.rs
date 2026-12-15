@@ -75,11 +75,12 @@ pub(crate) fn parse_startup_args() -> Result<LdkUserInfo, ()> {
 		false => 3,
 	};
 	let network: Network = match args.get(arg_idx).map(String::as_str) {
+		Some("mainnet") => Network::Bitcoin,
 		Some("testnet") => Network::Testnet,
 		Some("regtest") => Network::Regtest,
 		Some("signet") => Network::Signet,
 		Some(net) => {
-			panic!("Unsupported network provided. Options are: `regtest`, `testnet`, and `signet`. Got {}", net);
+			panic!("Unsupported network provided. Options are: `mainnet`, `regtest`, `testnet`, and `signet`. Got {}", net);
 		},
 		None => Network::Testnet,
 	};
